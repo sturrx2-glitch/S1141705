@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,10 +19,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,6 +36,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import tw.edu.pu.csim.tcyang.s1141705.ui.theme.S1141705Theme
+
+private data class AnimalItem(
+    val resId: Int,
+    val label: String,
+    val targetKey: String
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,11 +61,16 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun ExamScreen(modifier: Modifier = Modifier) {
-    val animalImages = listOf(
-        R.drawable.fish,
-        R.drawable.sheep,
-        R.drawable.dove
-    )
+    val animals = remember {
+        listOf(
+            AnimalItem(R.drawable.fish, "幸福魚 (fish)", "fish"),
+            AnimalItem(R.drawable.sheep, "喜樂羊 (sheep)", "sheep"),
+            AnimalItem(R.drawable.dove, "平安鴿 (dove)", "dove")
+        )
+    }
+
+    // 最初は未選択（null）
+    var selectedAnimal by remember { mutableStateOf<AnimalItem?>(null) }
 
     Row(
         modifier = modifier
@@ -60,7 +78,7 @@ fun ExamScreen(modifier: Modifier = Modifier) {
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 左側：タイトル・案内・動物リスト（スクロールなし・第二問の見た目）
+        // 左側：タイトル・お題表示・スクロール可能な動物リスト
         Column(
             modifier = Modifier
                 .width(220.dp)
@@ -68,22 +86,28 @@ fun ExamScreen(modifier: Modifier = Modifier) {
         ) {
             Text("動物塗鴉 (佐藤瑠瑠花)")
             Spacer(modifier = Modifier.height(6.dp))
-            Text("上下捲動，點選動物")
+            Text(
+                selectedAnimal?.let { "請畫出 ${it.label}" } ?: "上下捲動，點選動物"
+            )
             Spacer(modifier = Modifier.height(10.dp))
 
-            Column(
+            LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                animalImages.forEach { resId ->
+                items(animals) { animal ->
                     Image(
-                        painter = painterResource(id = resId),
-                        contentDescription = null,
+                        painter = painterResource(id = animal.resId),
+                        contentDescription = animal.label,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(130.dp)
+                        modifier = Modifier
+                            .size(130.dp)
+                            .clickable {
+                                selectedAnimal = animal
+                            }
                     )
                 }
             }
@@ -100,7 +124,7 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Button(onClick = { /* 第三〜五問で実装 */ }) {
+                Button(onClick = { /* 第五問で実装 */ }) {
                     Text("辨識")
                 }
                 Button(onClick = { /* 第四問で実装 */ }) {
