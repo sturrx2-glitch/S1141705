@@ -27,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -45,6 +46,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognition
+import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognitionModel
+import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognitionModelIdentifier
+import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognizerOptions
+import com.google.mlkit.vision.digitalink.recognition.Ink
 import tw.edu.pu.csim.tcyang.s1141705.ui.theme.S1141705Theme
 
 private data class AnimalItem(
@@ -85,10 +93,50 @@ fun ExamScreen(modifier: Modifier = Modifier) {
     // 第四問：手書きストローク管理
     val completedPaths = remember { mutableStateListOf<Path>() }
     var currentPath by remember { mutableStateOf<Path?>(null) }
-    var drawTick by remember { mutableIntStateOf(0) } // ドラッグ中の再描画トリガー
+    var drawTick by remember { mutableIntStateOf(0) }
     var statusMessage by remember { mutableStateOf("請在畫布塗鴉，再按「辨識」") }
+    var isRecognizing by remember { mutableStateOf(false) }
+
+    // 第五問：ML Kit Ink / Stroke ビルダー
+    var inkBuilder by remember { mutableStateOf(Ink.builder()) }
+    var strokeBuilder by remember { mutableStateOf<Ink.Stroke.Builder?>(null) }
+
+    // お絵かき・落書き認識モデル（AutoDraw）
+    val modelIdentifier = remember {
+        try {
+            DigitalInkRecognitionModelIdentifier.fromLanguageTag("zxx-Zsym-x-autodraw")
+        } catch (_: Exception) {
+            null
+        }
+    }
+    val model = remember(modelIdentifier) {
+        modelIdentifier?.let { DigitalInkRecognitionModel.builder(it).build() }
+    }
+    val recognizer = remember(model) {
+        model?.let {
+            DigitalInkRecognition.getClient(
+                DigitalInkRecognizerOptions.builder(it).build()
+            )
+        }
+    }
+
+    DisposableEffect(recognizer) {
+        onDispose {
+            recognizer?.close()
+        }
+    }
 
     val hasStrokes = completedPaths.isNotEmpty() || currentPath != null
+
+    fun clearCanvasAndInk() {
+        completedPaths.clear()
+        currentPath = null
+        inkBuilder = Ink.builder()
+        strokeBuilder = null
+        isRecognizing = false
+        drawTick++
+        statusMessage = "請在畫布塗鴉，再按「辨識」"
+    }
 
     Row(
         modifier = modifier
@@ -143,27 +191,64 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Button(
+                    enabled = !isRecognizing,
                     onClick = {
-                        if (!hasStrokes) {
+                        val ink = inkBuilder.build()
+                        if (!hasStrokes || ink.strokes.isEmpty()) {
                             statusMessage = "請先塗鴉"
-                        } else {
-                            // 第五問で ML Kit 辨識処理を実装
-                            statusMessage = "請在畫布塗鴉，再按「辨識」"
+                            return@Button
                         }
+                        if (selectedAnimal == null) {
+                            statusMessage = "請先點選左方動物"
+                            return@Button
+                        }
+                        if (model == null || recognizer == null) {
+                            statusMessage = "模型建立失敗"
+                            return@Button
+                        }
+
+                        isRecognizing = true
+                        statusMessage = "正在處理中 ..."
+
+                        RemoteModelManager.getInstance()
+                            .download(model, DownloadConditions.Builder().build())
+                            .addOnSuccessListener {
+                                recognizer.recognize(ink)
+                                    .addOnSuccessListener { result ->
+                                        isRecognizing = false
+                                        if (result.candidates.isNotEmpty()) {
+                                            val topCandidate = result.candidates[0].text
+                                            val target = selectedAnimal!!.targetKey
+                                            val isMatch = topCandidate.equals(target, ignoreCase = true)
+                                            statusMessage = if (isMatch) {
+                                                "辨識結果: $topCandidate，答對了！"
+                                            } else {
+                                                "辨識結果: $topCandidate，與題目不符！"
+                                            }
+                                        } else {
+                                            statusMessage = "辨識結果：無法辨識"
+                                        }
+                                    }
+                                    .addOnFailureListener { e ->
+                                        isRecognizing = false
+                                        statusMessage = "辨識失敗：${e.message}"
+                                    }
+                            }
+                            .addOnFailureListener {
+                                isRecognizing = false
+                                statusMessage = "模型下載失敗"
+                            }
                     }
                 ) {
                     Text("辨識")
                 }
+
                 Button(
-                    onClick = {
-                        completedPaths.clear()
-                        currentPath = null
-                        drawTick++
-                        statusMessage = "請在畫布塗鴉，再按「辨識」"
-                    }
+                    onClick = { clearCanvasAndInk() }
                 ) {
                     Text("清除")
                 }
+
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(statusMessage)
             }
@@ -180,29 +265,44 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                     .pointerInput(Unit) {
                         detectDragGestures(
                             onDragStart = { offset ->
-                                currentPath = Path().apply {
-                                    moveTo(offset.x, offset.y)
+                                val x = offset.x
+                                val y = offset.y
+                                val t = System.currentTimeMillis()
+
+                                currentPath = Path().apply { moveTo(x, y) }
+                                strokeBuilder = Ink.Stroke.builder().apply {
+                                    addPoint(Ink.Point.create(x, y, t))
                                 }
                                 drawTick++
                             },
                             onDrag = { change, _ ->
                                 change.consume()
-                                currentPath?.lineTo(change.position.x, change.position.y)
+                                val x = change.position.x
+                                val y = change.position.y
+                                val t = System.currentTimeMillis()
+
+                                currentPath?.lineTo(x, y)
+                                strokeBuilder?.addPoint(Ink.Point.create(x, y, t))
                                 drawTick++
                             },
                             onDragEnd = {
                                 currentPath?.let { completedPaths.add(it) }
                                 currentPath = null
+
+                                strokeBuilder?.build()?.let { stroke ->
+                                    inkBuilder.addStroke(stroke)
+                                }
+                                strokeBuilder = null
                                 drawTick++
                             },
                             onDragCancel = {
                                 currentPath = null
+                                strokeBuilder = null
                                 drawTick++
                             }
                         )
                     }
             ) {
-                // drawTick を読んでドラッグ中の線を確実に再描画
                 @Suppress("UNUSED_EXPRESSION")
                 drawTick
 
