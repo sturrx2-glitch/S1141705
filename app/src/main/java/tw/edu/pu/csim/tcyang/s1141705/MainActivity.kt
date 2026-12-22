@@ -6,8 +6,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,12 +28,20 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -71,6 +81,14 @@ fun ExamScreen(modifier: Modifier = Modifier) {
 
     // 最初は未選択（null）
     var selectedAnimal by remember { mutableStateOf<AnimalItem?>(null) }
+
+    // 第四問：手書きストローク管理
+    val completedPaths = remember { mutableStateListOf<Path>() }
+    var currentPath by remember { mutableStateOf<Path?>(null) }
+    var drawTick by remember { mutableIntStateOf(0) } // ドラッグ中の再描画トリガー
+    var statusMessage by remember { mutableStateOf("請在畫布塗鴉，再按「辨識」") }
+
+    val hasStrokes = completedPaths.isNotEmpty() || currentPath != null
 
     Row(
         modifier = modifier
@@ -124,14 +142,30 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Button(onClick = { /* 第五問で実装 */ }) {
+                Button(
+                    onClick = {
+                        if (!hasStrokes) {
+                            statusMessage = "請先塗鴉"
+                        } else {
+                            // 第五問で ML Kit 辨識処理を実装
+                            statusMessage = "請在畫布塗鴉，再按「辨識」"
+                        }
+                    }
+                ) {
                     Text("辨識")
                 }
-                Button(onClick = { /* 第四問で実装 */ }) {
+                Button(
+                    onClick = {
+                        completedPaths.clear()
+                        currentPath = null
+                        drawTick++
+                        statusMessage = "請在畫布塗鴉，再按「辨識」"
+                    }
+                ) {
                     Text("清除")
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("請在畫布塗鴉，再按「辨識」")
+                Text(statusMessage)
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -140,9 +174,59 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .background(Color.White)
                     .border(2.dp, Color.Blue)
+                    .clipToBounds()
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                currentPath = Path().apply {
+                                    moveTo(offset.x, offset.y)
+                                }
+                                drawTick++
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                currentPath?.lineTo(change.position.x, change.position.y)
+                                drawTick++
+                            },
+                            onDragEnd = {
+                                currentPath?.let { completedPaths.add(it) }
+                                currentPath = null
+                                drawTick++
+                            },
+                            onDragCancel = {
+                                currentPath = null
+                                drawTick++
+                            }
+                        )
+                    }
             ) {
-                // 第四問で手書き描画を追加
+                // drawTick を読んでドラッグ中の線を確実に再描画
+                @Suppress("UNUSED_EXPRESSION")
+                drawTick
+
+                val strokeStyle = Stroke(
+                    width = 8f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+
+                completedPaths.forEach { path ->
+                    drawPath(
+                        path = path,
+                        color = Color.Black,
+                        style = strokeStyle
+                    )
+                }
+
+                currentPath?.let { path ->
+                    drawPath(
+                        path = path,
+                        color = Color.Black,
+                        style = strokeStyle
+                    )
+                }
             }
         }
     }
